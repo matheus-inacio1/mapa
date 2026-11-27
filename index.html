@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b10">
+  <title>Leitor de Placas</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app">
+    <section class="intro">
+      <h1>LEITURA DE PLACAS<br><span>MERCOSUL</span></h1>
+      <p class="intro-copy">Tire uma foto ou escolha uma imagem para começar a leitura.</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-title"><div><h2>Imagem do veículo</h2><p>Prefira uma foto nítida e de frente.</p></div></div>
+      <div class="photo-box">
+        <div id="placeholder" class="placeholder">
+          <span class="placeholder-icon">＋</span>
+          <strong>Nenhuma imagem selecionada</strong>
+          <small>A prévia da foto aparecerá aqui</small>
+        </div>
+        <img id="photo" alt="Prévia da foto selecionada" hidden>
+      </div>
+
+      <div class="photo-actions">
+        <button id="camera-button" class="button button-primary" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v11H4zM12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z"/></svg>
+          Tirar foto
+        </button>
+        <button id="gallery-button" class="button button-outline" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="9" cy="9" r="1.5"/><path d="m20 15-5-5L6 20"/></svg>
+          Escolher da galeria
+        </button>
+      </div>
+      <input id="camera-input" type="file" accept="image/*" capture="environment" hidden>
+      <input id="gallery-input" type="file" accept="image/*" hidden>
+
+      <button id="read-button" class="button button-read" type="button" disabled>Ler placa <span>→</span></button>
+      <p id="message" class="message" aria-live="polite">Escolha uma foto para começar.</p>
+    </section>
+
+    <section class="result panel">
+      <div class="result-heading"><div><p class="eyebrow">RESULTADO</p><h2>Placa identificada</h2></div></div>
+      <div class="plate-output"><strong id="plate">---</strong><span>BR</span></div>
+    </section>
+  </main>
+
+  <script async src="https://docs.opencv.org/4.x/opencv.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
