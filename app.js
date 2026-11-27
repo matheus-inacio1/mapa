@@ -1,157 +1,40 @@
-// Guarda os elementos da página para usar nos comandos abaixo.
-var cameraInput = document.getElementById('camera-input');
-var galleryInput = document.getElementById('gallery-input');
-var cameraButton = document.getElementById('camera-button');
-var galleryButton = document.getElementById('gallery-button');
-var photo = document.getElementById('photo');
-var readButton = document.getElementById('read-button');
-var message = document.getElementById('message');
-var plateText = document.getElementById('plate');
+import * as THREE from 'three';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 
-// Os dois botões abrem seletores diferentes: câmera ou galeria.
-cameraButton.addEventListener('click', function () {
-  cameraInput.click();
-});
+const NAMES = ['Prédio 1', 'Prédio 2', 'Prédio 3', 'Prédio 4', 'Anfiteatro'];
+const KEY = 'anchieta-ra-locations-v1';
+const cameraVideo = document.querySelector('#camera');
+const canvas = document.querySelector('#ar');
+const status = document.querySelector('#message');
+const nearest = document.querySelector('#nearest');
+const dialog = document.querySelector('#config');
+const configList = document.querySelector('#locations');
+let locations = JSON.parse(localStorage.getItem(KEY) || 'null') || NAMES.map(name => ({ name, lat: null, lng: null }));
+let current = null, heading = 0, pinModel, scene, groups = [], renderer, arCamera;
 
-galleryButton.addEventListener('click', function () {
-  galleryInput.click();
-});
-
-// Mostra na tela a foto selecionada em qualquer um dos botões.
-function loadPhoto(input) {
-  var file = input.files[0];
-  input.value = '';
-
-  if (file) {
-    readButton.disabled = true;
-    photo.src = URL.createObjectURL(file);
-    photo.hidden = false;
-    plateText.textContent = '---';
-    message.textContent = 'Carregando a foto...';
-  }
+function save() { localStorage.setItem(KEY, JSON.stringify(locations)); renderConfig(); }
+function meters(a, b) { const R=6371000, p=Math.PI/180, dLat=(b.lat-a.lat)*p, dLon=(b.lng-a.lng)*p; const x=Math.sin(dLat/2)**2+Math.cos(a.lat*p)*Math.cos(b.lat*p)*Math.sin(dLon/2)**2; return 2*R*Math.atan2(Math.sqrt(x),Math.sqrt(1-x)); }
+function bearing(a, b) { const p=Math.PI/180, y=Math.sin((b.lng-a.lng)*p)*Math.cos(b.lat*p), x=Math.cos(a.lat*p)*Math.sin(b.lat*p)-Math.sin(a.lat*p)*Math.cos(b.lat*p)*Math.cos((b.lng-a.lng)*p); return Math.atan2(y,x); }
+function makeLabel(text) { const c=document.createElement('canvas'); c.width=1024; c.height=180; const x=c.getContext('2d'); x.fillStyle='rgba(8,20,30,.92)'; x.roundRect(10,10,1004,160,30); x.fill(); x.fillStyle='#fff'; x.font='700 76px Arial'; x.textAlign='center'; x.textBaseline='middle'; x.fillText(text,512,90); const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),transparent:true})); s.scale.set(3.9,.69,1); s.position.y=3.3; return s; }
+function buildScene() {
+  renderer = new THREE.WebGLRenderer({canvas, alpha:true, antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+  scene = new THREE.Scene(); arCamera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, .1, 1500); arCamera.position.y=1.6;
+  new FBXLoader().load('assets/map_pin.fbx', model => { pinModel=model; pinModel.scale.setScalar(.018); pinModel.traverse(n=>{if(n.isMesh){n.castShadow=true;n.material=n.material.clone();}}); makePins(); }, undefined, () => { status.textContent='Não foi possível carregar o marcador 3D.'; });
+  addEventListener('resize', resize); resize(); animate();
 }
-
-cameraInput.addEventListener('change', function () {
-  loadPhoto(cameraInput);
-});
-
-galleryInput.addEventListener('change', function () {
-  loadPhoto(galleryInput);
-});
-
-photo.addEventListener('load', function () {
-  readButton.disabled = false;
-  message.textContent = 'Foto pronta. Toque em “Ler placa”.';
-});
-
-// Procura um retângulo que possa ser uma placa usando o OpenCV.
-function findPlate() {
-  var original = cv.imread(photo);
-  var gray = new cv.Mat();
-  var edges = new cv.Mat();
-  var contours = new cv.MatVector();
-  var hierarchy = new cv.Mat();
-  var best = null;
-  var bestArea = 0;
-
-  cv.cvtColor(original, gray, cv.COLOR_RGBA2GRAY);
-  cv.Canny(gray, edges, 70, 180);
-  cv.findContours(edges, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
-
-  for (var i = 0; i < contours.size(); i++) {
-    var contour = contours.get(i);
-    var box = cv.boundingRect(contour);
-    var ratio = box.width / box.height;
-    var area = box.width * box.height;
-
-    // Placas costumam ser mais largas do que altas.
-    if (ratio > 2 && ratio < 6 && area > bestArea && area < original.cols * original.rows * 0.2) {
-      best = box;
-      bestArea = area;
-    }
-
-    contour.delete();
-  }
-
-  var result = document.createElement('canvas');
-
-  if (best) {
-    var padding = 8;
-    var x = Math.max(0, best.x - padding);
-    var y = Math.max(0, best.y - padding);
-    var width = Math.min(original.cols - x, best.width + padding * 2);
-    var height = Math.min(original.rows - y, best.height + padding * 2);
-    var crop = original.roi(new cv.Rect(x, y, width, height));
-    cv.imshow(result, crop);
-    crop.delete();
-  } else {
-    // Se não achar um retângulo, tenta ler a imagem toda.
-    cv.imshow(result, original);
-  }
-
-  original.delete();
-  gray.delete();
-  edges.delete();
-  contours.delete();
-  hierarchy.delete();
-
-  return result;
+function makePins() { if(!pinModel || !scene) return; groups.forEach(g=>scene.remove(g)); groups=[]; locations.forEach(l=>{ if(l.lat==null) return; const g=new THREE.Group(), pin=pinModel.clone(true); g.add(pin,makeLabel(l.name)); scene.add(g); groups.push({data:l,group:g}); }); }
+function resize() { if(!renderer) return; renderer.setSize(innerWidth,innerHeight,false); arCamera.aspect=innerWidth/innerHeight; arCamera.updateProjectionMatrix(); }
+function animate() { requestAnimationFrame(animate); if(renderer) renderer.render(scene,arCamera); }
+function updateAr() {
+  if(!current) return;
+  let best=null; groups.forEach(({data,group})=>{ const d=meters(current,data), b=bearing(current,data); group.position.set(d*Math.sin(b),0,-d*Math.cos(b)); group.rotation.y=heading*Math.PI/180; if(!best || d<best.d) best={data,d}; });
+  const ready=locations.filter(x=>x.lat!=null).length; nearest.textContent=`Pontos configurados: ${ready}/5${best ? ` · mais próximo: ${best.data.name} (${Math.round(best.d)} m)` : ''}`;
 }
-
-// Melhora o contraste antes de enviar a imagem para o OCR.
-function improveImage(canvas) {
-  var result = document.createElement('canvas');
-  var context = result.getContext('2d');
-  var scale = Math.max(1, 600 / canvas.width);
-
-  result.width = canvas.width * scale;
-  result.height = canvas.height * scale;
-  context.filter = 'grayscale(1) contrast(1.5)';
-  context.drawImage(canvas, 0, 0, result.width, result.height);
-
-  return result;
-}
-
-// Lê os caracteres da imagem com o Tesseract.
-readButton.addEventListener('click', function () {
-  if (!window.cv || !cv.Mat) {
-    message.textContent = 'O OpenCV ainda está carregando. Tente novamente em alguns segundos.';
-    return;
-  }
-
-  if (!window.Tesseract) {
-    message.textContent = 'Não foi possível carregar o OCR. Confira a conexão com a internet.';
-    return;
-  }
-
-  readButton.disabled = true;
-  message.textContent = 'Lendo a placa...';
-
-  try {
-    var plateImage = findPlate();
-    var clearImage = improveImage(plateImage);
-
-    Tesseract.recognize(clearImage.toDataURL(), 'eng', {
-      tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
-    }).then(function (result) {
-      var text = result.data.text.toUpperCase().replace(/[^A-Z0-9]/g, '');
-      var match = text.match(/[A-Z]{3}[0-9][A-Z][0-9]{2}/) || text.match(/[A-Z]{3}[0-9]{4}/);
-
-      if (match) {
-        plateText.textContent = match[0];
-        message.textContent = 'Leitura concluída. Confira se os caracteres estão corretos.';
-      } else {
-        plateText.textContent = 'Não encontrada';
-        message.textContent = 'Tente outra foto, mais próxima e bem iluminada.';
-      }
-
-      readButton.disabled = false;
-    }).catch(function () {
-      message.textContent = 'Ocorreu um erro ao ler a foto. Tente novamente.';
-      readButton.disabled = false;
-    });
-  } catch (error) {
-    message.textContent = 'Não foi possível processar a foto. Tente outra imagem.';
-    readButton.disabled = false;
-  }
-});
+function renderConfig() { configList.innerHTML=''; locations.forEach((loc,i)=>{ const row=document.createElement('div'); row.className='location'; const text=document.createElement('div'); text.innerHTML=`<strong>${loc.name}</strong><small>${loc.lat==null?'Sem coordenadas':`${loc.lat.toFixed(6)}, ${loc.lng.toFixed(6)}`}</small>`; const b=document.createElement('button'); b.type='button'; b.className='secondary'; b.textContent='Gravar aqui'; b.onclick=()=>{ if(!current) return alert('Inicie a RA e permita o GPS antes de gravar.'); const tooClose=locations.some((x,j)=>j!==i&&x.lat!=null&&meters(current,x)<50); if(tooClose) return alert('Este ponto ficou a menos de 50 m de outro. Escolha a entrada correta do local.'); locations[i]={...loc,lat:current.lat,lng:current.lng}; save(); makePins(); }; row.append(text,b); configList.append(row); }); }
+function requestOrientation() { if(typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission==='function') DeviceOrientationEvent.requestPermission().then(r=>{if(r==='granted') status.textContent='RA ativa. Aponte a câmera para os prédios.';}).catch(()=>{}); }
+addEventListener('deviceorientationabsolute', e=>{ if(e.webkitCompassHeading!=null) heading=e.webkitCompassHeading; else if(e.alpha!=null) heading=360-e.alpha; updateAr(); }, true);
+addEventListener('deviceorientation', e=>{ if(e.webkitCompassHeading!=null) { heading=e.webkitCompassHeading; updateAr(); } }, true);
+document.querySelector('#start').onclick=async()=>{ try { requestOrientation(); await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false}).then(s=>cameraVideo.srcObject=s); navigator.geolocation.watchPosition(p=>{current={lat:p.coords.latitude,lng:p.coords.longitude}; updateAr();}, e=>status.textContent='GPS indisponível: '+e.message,{enableHighAccuracy:true,maximumAge:1000}); buildScene(); document.querySelector('#start').hidden=true; status.textContent='RA ativa. Aponte a câmera para os prédios.'; } catch(e) { status.textContent='Permita câmera e localização. O site deve estar em HTTPS.'; } };
+document.querySelector('#open-config').onclick=()=>{ renderConfig(); dialog.showModal(); };
+document.querySelector('#export').onclick=()=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(locations,null,2)],{type:'application/json'})); a.download='pontos-anchieta-ra.json'; a.click(); URL.revokeObjectURL(a.href); };
+renderConfig();
